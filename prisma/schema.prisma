@@ -1,0 +1,192 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus { ACTIVE SUSPENDED }
+enum MembershipStatus { ACTIVE INVITED SUSPENDED }
+enum RoleType { PLATFORM_ADMIN BUSINESS_OWNER MANAGER CASHIER WAREHOUSE_STAFF }
+enum PermissionEffect { ALLOW DENY }
+enum BusinessStatus { ACTIVE SUSPENDED }
+enum LocationType { WAREHOUSE STORE }
+enum ProductStatus { ACTIVE DRAFT ARCHIVED }
+enum OrderSource { ONLINE POS API MARKETPLACE SOCIAL }
+enum OrderStatus { PENDING CONFIRMED PROCESSING PACKED SHIPPED DELIVERED CANCELLED RETURNED REFUNDED }
+enum PaymentStatus { PENDING SUCCEEDED FAILED REFUNDED PARTIALLY_REFUNDED }
+enum SubscriptionStatus { TRIALING ACTIVE PAST_DUE CANCELLED EXPIRED }
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String?
+  name         String?
+  status       UserStatus   @default(ACTIVE)
+  emailVerifiedAt DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  sessions     Session[]
+  memberships  BusinessMember[]
+  auditLogs    AuditLog[]   @relation("AuditActor")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Business {
+  id          String          @id @default(cuid())
+  name        String
+  slug        String          @unique
+  status      BusinessStatus  @default(ACTIVE)
+  category    String?
+  logoUrl     String?
+  phone       String?
+  email       String?
+  address     String?
+  currency    String          @default("PKR")
+  timeZone    String          @default("Asia/Karachi")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  members     BusinessMember[]
+  roles       Role[]
+  stores      Store[]
+  locations   Location[]
+  subscriptions Subscription[]
+}
+
+model BusinessMember {
+  id         String           @id @default(cuid())
+  businessId String
+  userId     String
+  status     MembershipStatus @default(ACTIVE)
+  joinedAt   DateTime         @default(now())
+  business   Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roles      MemberRole[]
+  @@unique([businessId, userId])
+  @@index([userId])
+}
+
+model Role {
+  id         String       @id @default(cuid())
+  businessId String?
+  name       String
+  type       RoleType
+  createdAt  DateTime     @default(now())
+  business   Business?    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  members    MemberRole[]
+  permissions RolePermission[]
+  @@unique([businessId, name])
+  @@index([businessId])
+}
+
+model MemberRole {
+  memberId String
+  roleId   String
+  member   BusinessMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  role     Role           @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  @@id([memberId, roleId])
+}
+
+model Permission {
+  id          String       @id @default(cuid())
+  key         String       @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  effect       PermissionEffect @default(ALLOW)
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  @@id([roleId, permissionId])
+}
+
+model Store {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  slug       String
+  domain     String?
+  published  Boolean  @default(false)
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  @@unique([businessId, slug])
+  @@unique([domain])
+  @@index([businessId])
+}
+
+model Location {
+  id         String       @id @default(cuid())
+  businessId String
+  name       String
+  type       LocationType @default(STORE)
+  address    String?
+  phone      String?
+  active     Boolean      @default(true)
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  @@unique([businessId, name])
+  @@index([businessId])
+}
+
+model Plan {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  monthlyPrice    Decimal  @db.Decimal(12, 2)
+  annualPrice     Decimal? @db.Decimal(12, 2)
+  trialDays       Int      @default(0)
+  active          Boolean  @default(true)
+  featureLimits   Json
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  subscriptions   Subscription[]
+}
+
+model Subscription {
+  id                  String             @id @default(cuid())
+  businessId          String
+  planId              String
+  status              SubscriptionStatus @default(TRIALING)
+  trialEndsAt         DateTime?
+  currentPeriodStart  DateTime
+  currentPeriodEnd    DateTime
+  cancelAtPeriodEnd   Boolean            @default(false)
+  gracePeriodEndsAt   DateTime?
+  provider             String?
+  providerCustomerId   String?
+  providerSubscriptionId String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  business             Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan                 Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  @@index([businessId, status])
+  @@index([currentPeriodEnd])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  businessId String?
+  actorId    String?
+  action     String
+  resource   String
+  resourceId String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([businessId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([resource, resourceId])
+}
